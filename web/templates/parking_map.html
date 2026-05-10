@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Parking Map – ParkSense AI{% endblock %}
+{% block page_title %}Parking Location{% endblock %}
+
+{% block content %}
+<div style="display:grid;grid-template-columns:1fr;gap:24px;max-width:980px">
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title"><i class="fa-solid fa-location-dot" style="margin-right:8px"></i>Parking Location</span>
+      <span class="badge badge-info">{{ location_name }}</span>
+    </div>
+    <div class="card-body">
+      <p style="margin-bottom:16px;color:var(--text-muted)">This page shows the current parking location and gives you a quick button to open it in Google Maps.</p>
+
+      {% if location_address %}
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <div style="font-weight:600">Address</div>
+            <div style="margin-top:6px;color:var(--text-secondary);max-width:720px">{{ location_address }}</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a href="{{ google_map_url }}" target="_blank" class="btn btn-primary">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Google Maps
+            </a>
+            <a href="{{ url_for('parking_map') }}" class="btn btn-secondary">Refresh</a>
+          </div>
+        </div>
+
+        <div style="background:#111;border-radius:12px;overflow:hidden;height:420px;min-height:280px">
+          <iframe src="{{ map_embed_url }}" frameborder="0" style="width:100%;height:100%;border:0" allowfullscreen="" loading="lazy"></iframe>
+        </div>
+      </div>
+      {% else %}
+      <div style="padding:28px 18px;border:1px solid rgba(100,110,120,.16);border-radius:16px;background:rgba(255,255,255,.04)">
+        <div style="font-weight:600;margin-bottom:8px">Parking address is not configured yet.</div>
+        <div style="color:var(--text-muted);margin-bottom:12px">Administrators can set the parking location below so it appears here and launches Google Maps.</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if current_user.is_admin %}
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title"><i class="fa-solid fa-pen-to-square" style="margin-right:8px"></i>Admin: Edit Parking Place</span>
+    </div>
+    <div class="card-body">
+      <form method="POST">
+        <div style="display:grid;gap:16px">
+          <div>
+            <label>Parking Location Name</label>
+            <input type="text" name="location_name" value="{{ location_name }}" placeholder="ParkSense Parking"/>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">A friendly label for the parking map page.</div>
+          </div>
+
+          <div>
+            <label>Parking Address or Place</label>
+            <input type="text" name="location_address" value="{{ location_address }}" placeholder="123 Main St, City, Country" required/>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Use a full address, landmark name, or coordinates for Google Maps.</div>
+          </div>
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px">
+            <button type="submit" class="btn btn-primary">
+              <i class="fa-solid fa-floppy-disk"></i> Save Location
+            </button>
+            <a href="{{ url_for('parking_map') }}" class="btn btn-secondary">Cancel</a>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

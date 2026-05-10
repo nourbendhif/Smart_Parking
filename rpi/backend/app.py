@@ -21,15 +21,21 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect,
                    render_template, request, session, url_for)
 from flask_login import (LoginManager, current_user, login_required,
                          login_user, logout_user)
+from urllib.parse import quote_plus
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import inspect, text
 from werkzeug.security import generate_password_hash
+from io import BytesIO
+from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from rpi import config as cfg
-from rpi.backend.models import (Payment, ParkingEvent, ParkingSlot,
+from rpi.backend.models import (AuthToken, Payment, ParkingEvent, ParkingSlot,
                                  Reservation, SystemLog, SystemSettings,
                                  User, Vehicle, db)
+from rpi.utils.email import (generate_reset_token, generate_verification_code,
+                             send_password_reset_email, send_verification_email)
 
 logging.basicConfig(
     level=getattr(logging, cfg.LOG_LEVEL, logging.INFO),
@@ -56,10 +62,284 @@ login_manager = LoginManager(app)
 login_manager.login_view             = "login"
 login_manager.login_message_category = "info"
 
+LANGUAGE_OPTIONS = {
+    "EN": "English",
+    "AR": "العربية",
+    "FR": "Français",
+    "GR": "Deutsch",
+    "SP": "Español",
+    "CH": "中文",
+    "RUSS": "Русский",
+}
+LANG_CODE_MAP = {
+    "EN": "en",
+    "AR": "ar",
+    "FR": "fr",
+    "GR": "de",
+    "SP": "es",
+    "CH": "zh",
+    "RUSS": "ru",
+}
+
+TRANSLATIONS = {
+    "EN": {
+        "Dashboard": "Dashboard",
+        "My Vehicles": "My Vehicles",
+        "Reservations": "Reservations",
+        "Parking Map": "Parking Map",
+        "Account": "Account",
+        "Analytics": "Analytics",
+        "Users": "Users",
+        "Vehicles": "Vehicles",
+        "Events": "Events",
+        "Payments": "Payments",
+        "Logs": "Logs",
+        "Settings": "Settings",
+        "Logout": "Logout",
+        "Account Settings": "Account Settings",
+        "Manage your profile and delete your account permanently.": "Manage your profile and delete your account permanently.",
+        "Profile": "Profile",
+        "Username": "Username",
+        "Email": "Email",
+        "Profile Picture": "Profile Picture",
+        "Preferred Language": "Preferred Language",
+        "Save Profile": "Save Profile",
+        "Current Password": "Current Password",
+        "Delete Account": "Delete Account",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "This action is irreversible. Enter your password to delete your account and all associated data.",
+        "Delete My Account": "Delete My Account",
+        "Change Avatar": "Change Avatar",
+        "Remove Avatar": "Remove Avatar",
+        "Profile settings saved.": "Profile settings saved.",
+        "Invalid image file. Please upload a valid picture.": "Invalid image file. Please upload a valid picture.",
+        "User": "User",
+        "Admin": "Admin",
+    },
+    "AR": {
+        "Dashboard": "لوحة القيادة",
+        "My Vehicles": "سياراتي",
+        "Reservations": "الحجوزات",
+        "Parking Map": "خريطة المواقف",
+        "Account": "الحساب",
+        "Analytics": "التحليلات",
+        "Users": "المستخدمون",
+        "Vehicles": "المركبات",
+        "Events": "الأحداث",
+        "Payments": "المدفوعات",
+        "Logs": "السجلات",
+        "Settings": "الإعدادات",
+        "Logout": "تسجيل الخروج",
+        "Account Settings": "إعدادات الحساب",
+        "Manage your profile and delete your account permanently.": "قم بإدارة ملفك الشخصي وحذف حسابك نهائيًا.",
+        "Profile": "الملف الشخصي",
+        "Username": "اسم المستخدم",
+        "Email": "البريد الإلكتروني",
+        "Profile Picture": "صورة الملف الشخصي",
+        "Preferred Language": "اللغة المفضلة",
+        "Save Profile": "حفظ الملف الشخصي",
+        "Current Password": "كلمة المرور الحالية",
+        "Delete Account": "حذف الحساب",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "هذا الإجراء لا رجعة فيه. أدخل كلمة المرور لحذف حسابك وجميع البيانات المرتبطة.",
+        "Delete My Account": "حذف حسابي",
+        "Change Avatar": "تغيير الصورة",
+        "Remove Avatar": "إزالة الصورة",
+        "Profile settings saved.": "تم حفظ إعدادات الملف الشخصي.",
+        "Invalid image file. Please upload a valid picture.": "ملف صورة غير صالح. يرجى تحميل صورة صالحة.",
+        "User": "مستخدم",
+        "Admin": "مسؤول",
+    },
+    "FR": {
+        "Dashboard": "Tableau de bord",
+        "My Vehicles": "Mes véhicules",
+        "Reservations": "Réservations",
+        "Parking Map": "Carte du parking",
+        "Account": "Compte",
+        "Analytics": "Analytique",
+        "Users": "Utilisateurs",
+        "Vehicles": "Véhicules",
+        "Events": "Événements",
+        "Payments": "Paiements",
+        "Logs": "Journaux",
+        "Settings": "Paramètres",
+        "Logout": "Se déconnecter",
+        "Account Settings": "Paramètres du compte",
+        "Manage your profile and delete your account permanently.": "Gérez votre profil et supprimez définitivement votre compte.",
+        "Profile": "Profil",
+        "Username": "Nom d'utilisateur",
+        "Email": "E-mail",
+        "Profile Picture": "Photo de profil",
+        "Preferred Language": "Langue préférée",
+        "Save Profile": "Enregistrer le profil",
+        "Current Password": "Mot de passe actuel",
+        "Delete Account": "Supprimer le compte",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "Cette action est irréversible. Entrez votre mot de passe pour supprimer votre compte et toutes les données associées.",
+        "Delete My Account": "Supprimer mon compte",
+        "Change Avatar": "Changer l'avatar",
+        "Remove Avatar": "Supprimer l'avatar",
+        "Profile settings saved.": "Paramètres du profil enregistrés.",
+        "Invalid image file. Please upload a valid picture.": "Fichier image non valide. Veuillez télécharger une image valide.",
+        "User": "Utilisateur",
+        "Admin": "Administrateur",
+    },
+    "GR": {
+        "Dashboard": "Instrumententafel",
+        "My Vehicles": "Meine Fahrzeuge",
+        "Reservations": "Reservierungen",
+        "Parking Map": "Parkkarte",
+        "Account": "Konto",
+        "Analytics": "Analytik",
+        "Users": "Benutzer",
+        "Vehicles": "Fahrzeuge",
+        "Events": "Ereignisse",
+        "Payments": "Zahlungen",
+        "Logs": "Protokolle",
+        "Settings": "Einstellungen",
+        "Logout": "Abmelden",
+        "Account Settings": "Kontoeinstellungen",
+        "Manage your profile and delete your account permanently.": "Verwalten Sie Ihr Profil und löschen Sie Ihr Konto dauerhaft.",
+        "Profile": "Profil",
+        "Username": "Benutzername",
+        "Email": "E-Mail",
+        "Profile Picture": "Profilbild",
+        "Preferred Language": "Bevorzugte Sprache",
+        "Save Profile": "Profil speichern",
+        "Current Password": "Aktuelles Passwort",
+        "Delete Account": "Konto löschen",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "Diese Aktion ist unwiderruflich. Geben Sie Ihr Passwort ein, um Ihr Konto und alle zugehörigen Daten zu löschen.",
+        "Delete My Account": "Mein Konto löschen",
+        "Change Avatar": "Avatar ändern",
+        "Remove Avatar": "Avatar entfernen",
+        "Profile settings saved.": "Profileinstellungen gespeichert.",
+        "Invalid image file. Please upload a valid picture.": "Ungültige Bilddatei. Bitte laden Sie ein gültiges Bild hoch.",
+        "User": "Benutzer",
+        "Admin": "Administrator",
+    },
+    "SP": {
+        "Dashboard": "Panel",
+        "My Vehicles": "Mis vehículos",
+        "Reservations": "Reservas",
+        "Parking Map": "Mapa de parking",
+        "Account": "Cuenta",
+        "Analytics": "Analítica",
+        "Users": "Usuarios",
+        "Vehicles": "Vehículos",
+        "Events": "Eventos",
+        "Payments": "Pagos",
+        "Logs": "Registros",
+        "Settings": "Configuración",
+        "Logout": "Cerrar sesión",
+        "Account Settings": "Configuración de cuenta",
+        "Manage your profile and delete your account permanently.": "Administra tu perfil y elimina tu cuenta permanentemente.",
+        "Profile": "Perfil",
+        "Username": "Usuario",
+        "Email": "Correo electrónico",
+        "Profile Picture": "Foto de perfil",
+        "Preferred Language": "Idioma preferido",
+        "Save Profile": "Guardar perfil",
+        "Current Password": "Contraseña actual",
+        "Delete Account": "Eliminar cuenta",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "Esta acción es irreversible. Ingresa tu contraseña para eliminar tu cuenta y todos los datos asociados.",
+        "Delete My Account": "Eliminar mi cuenta",
+        "Change Avatar": "Cambiar avatar",
+        "Remove Avatar": "Eliminar avatar",
+        "Profile settings saved.": "Configuración del perfil guardada.",
+        "Invalid image file. Please upload a valid picture.": "Archivo de imagen no válido. Por favor sube una imagen válida.",
+        "User": "Usuario",
+        "Admin": "Administrador",
+    },
+    "CH": {
+        "Dashboard": "仪表板",
+        "My Vehicles": "我的车辆",
+        "Reservations": "预订",
+        "Parking Map": "停车地图",
+        "Account": "帐户",
+        "Analytics": "分析",
+        "Users": "用户",
+        "Vehicles": "车辆",
+        "Events": "事件",
+        "Payments": "支付",
+        "Logs": "日志",
+        "Settings": "设置",
+        "Logout": "注销",
+        "Account Settings": "账号设置",
+        "Manage your profile and delete your account permanently.": "管理您的个人资料并永久删除您的帐户。",
+        "Profile": "个人资料",
+        "Username": "用户名",
+        "Email": "电子邮件",
+        "Profile Picture": "个人头像",
+        "Preferred Language": "首选语言",
+        "Save Profile": "保存资料",
+        "Current Password": "当前密码",
+        "Delete Account": "删除帐户",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "此操作不可撤销。请输入密码以删除您的帐户和所有关联数据。",
+        "Delete My Account": "删除我的帐户",
+        "Change Avatar": "更改头像",
+        "Remove Avatar": "删除头像",
+        "Profile settings saved.": "个人资料设置已保存。",
+        "Invalid image file. Please upload a valid picture.": "无效的图像文件。请上传有效的图片。",
+        "User": "用户",
+        "Admin": "管理员",
+    },
+    "RUSS": {
+        "Dashboard": "Панель управления",
+        "My Vehicles": "Мои авто",
+        "Reservations": "Бронирования",
+        "Parking Map": "Карта парковки",
+        "Account": "Аккаунт",
+        "Analytics": "Аналитика",
+        "Users": "Пользователи",
+        "Vehicles": "Транспорт",
+        "Events": "События",
+        "Payments": "Платежи",
+        "Logs": "Журналы",
+        "Settings": "Настройки",
+        "Logout": "Выйти",
+        "Account Settings": "Настройки аккаунта",
+        "Manage your profile and delete your account permanently.": "Управляйте своим профилем и навсегда удалите учетную запись.",
+        "Profile": "Профиль",
+        "Username": "Имя пользователя",
+        "Email": "Электронная почта",
+        "Profile Picture": "Фото профиля",
+        "Preferred Language": "Предпочитаемый язык",
+        "Save Profile": "Сохранить профиль",
+        "Current Password": "Текущий пароль",
+        "Delete Account": "Удалить аккаунт",
+        "This action is irreversible. Enter your password to delete your account and all associated data.": "Это действие необратимо. Введите пароль, чтобы удалить учетную запись и все связанные данные.",
+        "Delete My Account": "Удалить мой аккаунт",
+        "Change Avatar": "Изменить аватар",
+        "Remove Avatar": "Удалить аватар",
+        "Profile settings saved.": "Настройки профиля сохранены.",
+        "Invalid image file. Please upload a valid picture.": "Недопустимый файл изображения. Пожалуйста, загрузите действительное изображение.",
+        "User": "Пользователь",
+        "Admin": "Администратор",
+    },
+}
+
 
 @login_manager.user_loader
 def load_user(uid):
     return User.query.get(int(uid))
+
+
+@app.context_processor
+def inject_translation_helpers():
+    if current_user.is_authenticated:
+        lang_code = current_user.preferred_language or "EN"
+    else:
+        lang_code = session.get("preferred_language", "EN")
+
+    if lang_code not in LANGUAGE_OPTIONS:
+        lang_code = "EN"
+
+    def translate(text: str) -> str:
+        return TRANSLATIONS.get(lang_code, TRANSLATIONS["EN"]).get(text, text)
+
+    return {
+        "translate": translate,
+        "active_language": LANG_CODE_MAP.get(lang_code, "en"),
+        "selected_language": lang_code,
+        "language_options": LANGUAGE_OPTIONS,
+    }
 
 
 # ── Hardware / AI singletons ──────────────────────────────────────────────────
@@ -157,6 +437,47 @@ def admin_required(f):
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+def _process_profile_picture(file_obj) -> str | None:
+    """
+    Process uploaded profile picture: crop to 1080x1080, center-aligned.
+    Returns base64 data URL or None if processing fails.
+    """
+    try:
+        img = Image.open(file_obj)
+        
+        # Convert RGBA to RGB if necessary
+        if img.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            bg.paste(img, mask=img.split()[-1] if img.mode == "RGBA" else None)
+            img = bg
+        
+        # Determine crop dimensions (square from center)
+        width, height = img.size
+        crop_size = min(width, height)
+        
+        # Calculate crop box to center the image
+        left = (width - crop_size) // 2
+        top = (height - crop_size) // 2
+        right = left + crop_size
+        bottom = top + crop_size
+        
+        # Crop to square
+        img = img.crop((left, top, right, bottom))
+        
+        # Resize to 1080x1080
+        img = img.resize((1080, 1080), Image.Resampling.LANCZOS)
+        
+        # Encode to base64
+        buffer = BytesIO()
+        img.save(buffer, format="PNG")
+        img_b64 = base64.b64encode(buffer.getvalue()).decode()
+        
+        return f"data:image/png;base64,{img_b64}"
+    except Exception as e:
+        log.warning(f"Profile picture processing failed: {e}")
+        return None
+
+
 def _log_event(component: str, level: str, message: str):
     entry = SystemLog(level=level, component=component, message=message)
     db.session.add(entry)
@@ -164,6 +485,55 @@ def _log_event(component: str, level: str, message: str):
         db.session.commit()
     except Exception:
         db.session.rollback()
+
+
+def _create_auth_token(user: User, token_type: str, code: str | None = None, token: str | None = None, expires_seconds: int | None = None) -> AuthToken:
+    """Create a verification or password reset token and invalidate previous unused tokens."""
+    if token_type not in {"verification", "password_reset"}:
+        raise ValueError("Invalid auth token type")
+    if token_type == "verification" and not code:
+        raise ValueError("Verification token requires a code")
+    if token_type == "password_reset" and not token:
+        raise ValueError("Password reset token requires a token")
+
+    expires_at = datetime.utcnow() + timedelta(seconds=expires_seconds or cfg.EMAIL_VERIFICATION_TIMEOUT)
+
+    # Invalidate old unused tokens of the same type for this user.
+    old_tokens = AuthToken.query.filter_by(user_id=user.id, token_type=token_type, used=False).all()
+    for old in old_tokens:
+        old.used = True
+
+    auth_token = AuthToken(
+        user_id    = user.id,
+        token_type = token_type,
+        code       = code,
+        token      = token,
+        expires_at = expires_at,
+        used       = False,
+    )
+    db.session.add(auth_token)
+    db.session.commit()
+    return auth_token
+
+
+def _get_valid_auth_token(user: User, token_type: str, code: str | None = None, token: str | None = None) -> AuthToken | None:
+    """Fetch a valid, unused auth token that has not expired."""
+    query = AuthToken.query.filter_by(user_id=user.id, token_type=token_type, used=False)
+    if token_type == "verification":
+        if not code:
+            return None
+        query = query.filter_by(code=code)
+    elif token_type == "password_reset":
+        if not token:
+            return None
+        query = query.filter_by(token=token)
+    else:
+        return None
+
+    auth_token = query.first()
+    if auth_token and auth_token.expires_at >= datetime.utcnow():
+        return auth_token
+    return None
 
 
 def _get_all_registered_plates() -> list[str]:
@@ -520,7 +890,10 @@ def login():
         password = request.form.get("password", "")
         remember = request.form.get("remember") == "on"
         user     = User.query.filter_by(username=username).first()
-        if user and user.check_password(password) and user.is_active:
+        if user and user.check_password(password):
+            if not user.is_active:
+                flash("Account not verified. Please verify your email before signing in.", "warning")
+                return redirect(url_for("verify_account", email=user.email))
             login_user(user, remember=remember)
             user.last_login = datetime.utcnow()
             db.session.commit()
@@ -548,21 +921,212 @@ def register():
         email    = request.form.get("email",    "").strip()
         password = request.form.get("password", "")
         confirm  = request.form.get("confirm_password", "")
-        if password != confirm:
+        if not username or not email or not password:
+            flash("Username, email, and password are required.", "danger")
+        elif password != confirm:
             flash("Passwords do not match", "danger")
         elif User.query.filter_by(username=username).first():
             flash("Username already taken", "danger")
         elif User.query.filter_by(email=email).first():
             flash("Email already registered", "danger")
         else:
-            user = User(username=username, email=email, role="user")
+            user = User(username=username, email=email, role="user", is_active=False)
             user.set_password(password)
             db.session.add(user)
             db.session.commit()
-            _log_event("auth", "INFO", f"New user registered: '{username}'")
-            flash("Account created! Please log in.", "success")
-            return redirect(url_for("login"))
+
+            verification_code = generate_verification_code()
+            _create_auth_token(user, token_type="verification", code=verification_code)
+            if send_verification_email(email, verification_code, username):
+                flash("Account created! A verification code has been sent to your email.", "success")
+            else:
+                flash("Account created, but failed to send verification email. Please contact support.", "warning")
+
+            _log_event("auth", "INFO", f"New user registered: '{username}' (verification pending)")
+            return redirect(url_for("verify_account", email=email))
     return render_template("register.html")
+
+
+@app.route("/verify-account", methods=["GET", "POST"])
+def verify_account():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard"))
+
+    email = request.args.get("email", "")
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        code = request.form.get("code", "").strip()
+        user = User.query.filter_by(email=email).first()
+        if not user:
+            flash("Unknown email address.", "danger")
+            return render_template("verify.html", email=email)
+        token = _get_valid_auth_token(user, token_type="verification", code=code)
+        if not token:
+            flash("Invalid or expired verification code.", "danger")
+            return render_template("verify.html", email=email)
+        user.is_active = True
+        token.used = True
+        db.session.commit()
+        flash("Email verified successfully. You can now sign in.", "success")
+        _log_event("auth", "INFO", f"User '{user.username}' verified email")
+        return redirect(url_for("login"))
+
+    return render_template("verify.html", email=email)
+
+
+@app.route("/resend-verification", methods=["POST"])
+def resend_verification():
+    email = request.form.get("email", "").strip()
+    user = User.query.filter_by(email=email).first()
+    if user and not user.is_active:
+        verification_code = generate_verification_code()
+        _create_auth_token(user, token_type="verification", code=verification_code)
+        send_verification_email(email, verification_code, user.username)
+        flash("A new verification code has been sent to your email.", "success")
+    else:
+        flash("If the email exists and is not verified, a new code has been sent.", "success")
+    return redirect(url_for("verify_account", email=email))
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        user = User.query.filter_by(email=email).first()
+        if user:
+            reset_token = generate_reset_token()
+            _create_auth_token(user, token_type="password_reset", token=reset_token)
+            send_password_reset_email(email, user.username, reset_token)
+        flash("If the email exists, a password reset link has been sent.", "success")
+        return redirect(url_for("login"))
+
+    return render_template("forgot_password.html")
+
+
+@app.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard"))
+
+    token = request.args.get("token") or request.form.get("token")
+    if not token:
+        flash("Password reset token is missing.", "danger")
+        return redirect(url_for("forgot_password"))
+
+    auth_token = AuthToken.query.filter_by(token=token, token_type="password_reset", used=False).first()
+    if not auth_token or auth_token.expires_at < datetime.utcnow():
+        flash("Invalid or expired password reset link.", "danger")
+        return redirect(url_for("forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        if password != confirm:
+            flash("Passwords do not match.", "danger")
+            return render_template("reset_password.html", token=token)
+        auth_token.user.set_password(password)
+        auth_token.used = True
+        db.session.commit()
+        flash("Your password has been reset. You can now log in.", "success")
+        _log_event("auth", "INFO", f"User '{auth_token.user.username}' reset password")
+        return redirect(url_for("login"))
+
+    return render_template("reset_password.html", token=token)
+
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def account_settings():
+    user = User.query.get(current_user.id)
+
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "delete_account":
+            password = request.form.get("password", "")
+            if not user or not user.check_password(password):
+                flash("Incorrect password. Account not deleted.", "danger")
+                return render_template("user_settings.html")
+
+            # Remove child records before deleting the account
+            Payment.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+            Reservation.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+            ParkingEvent.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+            AuthToken.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+            Vehicle.query.filter_by(user_id=user.id).delete(synchronize_session=False)
+            db.session.delete(user)
+            db.session.commit()
+
+            _log_event("auth", "INFO", f"User '{current_user.username}' deleted their account")
+            logout_user()
+            flash("Your account has been permanently deleted.", "success")
+            return redirect(url_for("login"))
+
+        if action == "save_profile":
+            if "profile_picture" in request.files:
+                picture = request.files["profile_picture"]
+                if picture and picture.filename:
+                    if not picture.mimetype.startswith("image/"):
+                        flash("Invalid image file. Please upload a valid picture.", "danger")
+                        return render_template("user_settings.html")
+                    
+                    # Process and crop image to 1080x1080
+                    picture.seek(0)  # Reset file pointer
+                    processed_img = _process_profile_picture(picture)
+                    if processed_img:
+                        user.profile_picture = processed_img
+                    else:
+                        flash("Failed to process image. Please try another file.", "danger")
+                        return render_template("user_settings.html")
+
+            if request.form.get("remove_avatar") == "on":
+                user.profile_picture = None
+
+            language = request.form.get("preferred_language", "EN").upper()
+            if language not in LANGUAGE_OPTIONS:
+                language = "EN"
+            user.preferred_language = language
+
+            db.session.commit()
+            flash("Profile settings saved.", "success")
+            return redirect(url_for("account_settings"))
+
+    return render_template("user_settings.html")
+
+
+@app.route("/parking-map", methods=["GET", "POST"])
+@login_required
+def parking_map():
+    location_name = SystemSettings.get("parking_location_name", "ParkSense Parking")
+    location_address = SystemSettings.get("parking_location_address", "")
+    google_map_url = None
+    map_embed_url = None
+
+    if request.method == "POST":
+        if not current_user.is_admin:
+            abort(403)
+
+        location_name = request.form.get("location_name", "").strip()
+        location_address = request.form.get("location_address", "").strip()
+        if not location_address:
+            flash("Please enter a valid parking address.", "danger")
+        else:
+            SystemSettings.set("parking_location_name", location_name or "ParkSense Parking")
+            SystemSettings.set("parking_location_address", location_address)
+            flash("Parking location saved successfully.", "success")
+
+    if location_address:
+        encoded_address = quote_plus(location_address)
+        google_map_url = f"https://www.google.com/maps/search/?api=1&query={encoded_address}"
+        map_embed_url = f"https://www.google.com/maps?q={encoded_address}&output=embed"
+
+    return render_template("parking_map.html",
+                           location_name=location_name,
+                           location_address=location_address,
+                           google_map_url=google_map_url,
+                           map_embed_url=map_embed_url)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1512,8 +2076,22 @@ def server_error(e):
 #  DB Init + Seed
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _ensure_user_columns():
+    inspector = inspect(db.engine)
+    if not inspector.has_table("users"):
+        return
+
+    existing_columns = {col["name"] for col in inspector.get_columns("users")}
+    if "profile_picture" not in existing_columns:
+        db.session.execute(text("ALTER TABLE users ADD COLUMN profile_picture TEXT"))
+    if "preferred_language" not in existing_columns:
+        db.session.execute(text("ALTER TABLE users ADD COLUMN preferred_language VARCHAR(10) DEFAULT 'EN'"))
+    db.session.commit()
+
+
 def init_db():
     db.create_all()
+    _ensure_user_columns()
 
     if not User.query.filter_by(username="admin").first():
         admin = User(username="admin", email="admin@parking.local", role="admin")

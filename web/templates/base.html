@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="{{ active_language }}" data-theme="dark">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -36,48 +36,60 @@
   <nav class="sidebar-nav">
     <div class="nav-section-label">MAIN</div>
     <a href="{{ url_for('dashboard') }}" class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}">
-      <i class="fa-solid fa-gauge-high"></i><span>Dashboard</span>
+      <i class="fa-solid fa-gauge-high"></i><span>{{ translate('Dashboard') }}</span>
     </a>
     <a href="{{ url_for('my_vehicles') }}" class="nav-item {% if request.endpoint in ['my_vehicles','add_my_vehicle','delete_my_vehicle'] %}active{% endif %}">
-      <i class="fa-solid fa-car-side"></i><span>My Vehicles</span>
+      <i class="fa-solid fa-car-side"></i><span>{{ translate('My Vehicles') }}</span>
     </a>
     <a href="{{ url_for('reservations') }}" class="nav-item {% if request.endpoint == 'reservations' %}active{% endif %}">
-      <i class="fa-solid fa-calendar-check"></i><span>Reservations</span>
+      <i class="fa-solid fa-calendar-check"></i><span>{{ translate('Reservations') }}</span>
+    </a>
+    <a href="{{ url_for('parking_map') }}" class="nav-item {% if request.endpoint == 'parking_map' %}active{% endif %}">
+      <i class="fa-solid fa-map-location-dot"></i><span>{{ translate('Parking Map') }}</span>
+    </a>
+    <a href="{{ url_for('account_settings') }}" class="nav-item {% if request.endpoint == 'account_settings' %}active{% endif %}">
+      <i class="fa-solid fa-user-cog"></i><span>{{ translate('Account') }}</span>
     </a>
 
     {% if current_user.is_admin %}
     <div class="nav-section-label">ADMIN</div>
     <a href="{{ url_for('admin_dashboard') }}" class="nav-item {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">
-      <i class="fa-solid fa-chart-line"></i><span>Analytics</span>
+      <i class="fa-solid fa-chart-line"></i><span>{{ translate('Analytics') }}</span>
     </a>
     <a href="{{ url_for('admin_users') }}" class="nav-item {% if request.endpoint == 'admin_users' %}active{% endif %}">
-      <i class="fa-solid fa-users"></i><span>Users</span>
+      <i class="fa-solid fa-users"></i><span>{{ translate('Users') }}</span>
     </a>
     <a href="{{ url_for('admin_vehicles') }}" class="nav-item {% if request.endpoint == 'admin_vehicles' %}active{% endif %}">
-      <i class="fa-solid fa-car"></i><span>Vehicles</span>
+      <i class="fa-solid fa-car"></i><span>{{ translate('Vehicles') }}</span>
     </a>
     <a href="{{ url_for('admin_events') }}" class="nav-item {% if request.endpoint == 'admin_events' %}active{% endif %}">
-      <i class="fa-solid fa-list-check"></i><span>Events</span>
+      <i class="fa-solid fa-list-check"></i><span>{{ translate('Events') }}</span>
     </a>
     <a href="{{ url_for('admin_payments') }}" class="nav-item {% if request.endpoint in ['admin_payments','admin_mark_paid'] %}active{% endif %}">
-      <i class="fa-solid fa-credit-card"></i><span>Payments</span>
+      <i class="fa-solid fa-credit-card"></i><span>{{ translate('Payments') }}</span>
     </a>
     <a href="{{ url_for('admin_logs') }}" class="nav-item {% if request.endpoint == 'admin_logs' %}active{% endif %}">
-      <i class="fa-solid fa-terminal"></i><span>Logs</span>
+      <i class="fa-solid fa-terminal"></i><span>{{ translate('Logs') }}</span>
     </a>
     <a href="{{ url_for('admin_settings') }}" class="nav-item {% if request.endpoint == 'admin_settings' %}active{% endif %}">
-      <i class="fa-solid fa-sliders"></i><span>Settings</span>
+      <i class="fa-solid fa-sliders"></i><span>{{ translate('Settings') }}</span>
     </a>
     {% endif %}
   </nav>
 
   <div class="sidebar-user">
-    <div class="user-avatar">{{ current_user.username[0]|upper }}</div>
+    <div class="user-avatar">
+      {% if current_user.profile_picture %}
+      <img src="{{ current_user.profile_picture }}" alt="Avatar" style="width:100%;height:100%;object-fit:cover;border-radius:999px"/>
+      {% else %}
+      {{ current_user.username[0]|upper }}
+      {% endif %}
+    </div>
     <div class="user-info">
       <span class="user-name">{{ current_user.username }}</span>
-      <span class="user-role badge-{{ current_user.role }}">{{ current_user.role }}</span>
+      <span class="user-role badge-{{ current_user.role }}">{{ translate(current_user.role|capitalize) }}</span>
     </div>
-    <a href="{{ url_for('logout') }}" class="logout-btn" title="Logout">
+    <a href="{{ url_for('logout') }}" class="logout-btn" title="{{ translate('Logout') }}">
       <i class="fa-solid fa-right-from-bracket"></i>
     </a>
   </div>

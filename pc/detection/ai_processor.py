@@ -262,6 +262,13 @@ class AIProcessor:
         self.cfg         = config
         self.conf        = config.YOLO_CONF
         self.ocr_conf    = config.OCR_CONF
+        self.ocr_detail  = config.OCR_DETAIL
+        self.ocr_para    = config.OCR_PARAGRAPH
+        self.ocr_batch   = config.OCR_BATCH_SZ
+        self.ocr_workers = config.OCR_WORKERS
+        self.ocr_rot     = config.OCR_ALLOW_ROT
+        self.ocr_minlen  = config.OCR_MIN_LEN
+        self.ocr_retries = config.OCR_MAX_RETRIES
         self.plate_pad   = config.PLATE_PAD
         self.simulate    = config.SIMULATION_MODE
 
@@ -352,42 +359,118 @@ class AIProcessor:
         if roi.size == 0:
             return ""
 
-        # Pre-process ROI for better Arabic OCR
-        roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        roi_up   = cv2.resize(roi_gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        _, roi_thresh = cv2.threshold(roi_up, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        roi_final = cv2.cvtColor(roi_thresh, cv2.COLOR_GRAY2BGR)
-
-        try:
-            # Try enhanced ROI first, fall back to original
-            results = _ocr.readtext(roi_final)
-            if not results:
-                results = _ocr.readtext(roi)
-            
-            # FIRST PASS: Collect everything regardless of confidence
-            # (we'll filter later in _fix_tn_plate_order)
-            all_raw_texts = []
-            for r in results:
-                text = r[1].strip()
-                conf = r[2]
-                if text:  # Keep any non-empty text
-                    all_raw_texts.append(text)
-                    log.debug(f"OCR chunk: '{text}' (confidence: {conf:.2f})")
-            
-            if all_raw_texts:
-                raw = " ".join(all_raw_texts).strip()
-            else:
-                raw = ""
-            
-            log.debug(f"OCR raw concatenated: '{raw}'")
-            
-            # Fix Tunisian plate text direction (numbers + Arabic + numbers)
-            result = _fix_tn_plate_order(raw)
+        result = self._extract_text_optimized(roi)
+        if not result:
+            # Retry with enhanced preprocessing
+            roi_enhanced = self._enhance_roi(roi)
+            result = self._extract_text_optimized(roi_enhanced)
+        
+        if result:
+            result = _fix_tn_plate_order(result)
             log.debug(f"Final extracted plate: '{result}'")
+        return result
+    
+    def _enhance_roi(self, roi: np.ndarray) -> np.ndarray:
+        """Fast preprocessing for OCR (minimal but effective)."""
+        try:
+            # Convert to grayscale
+            gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+            
+            # Quick contrast enhancement (CLAHE)
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+            enhanced = clahe.apply(gray)
+            
+            # Minimal upscale (2x instead of 2.5x for speed)
+            upscaled = cv2.resize(enhanced, None, fx=2.0, fy=2.0, 
+                                 interpolation=cv2.INTER_LINEAR)
+            
+            # Convert back to BGR for OCR
+            result = cv2.cvtColor(upscaled, cv2.COLOR_GRAY2BGR)
             return result
         except Exception as e:
-            log.warning("OCR error: %s", e)
+            log.debug(f"ROI enhancement failed: {e}")
+            return roi
+    
+    def _extract_text_optimized(self, roi: np.ndarray, attempt: int = 0) -> str:
+        """Fast, high-confidence OCR with robust Arabic + digit assembly."""
+        try:
+            results = _ocr.readtext(
+                roi,
+                detail=self.ocr_detail,
+                paragraph=self.ocr_para,
+                batch_size=self.ocr_batch,
+                workers=self.ocr_workers,
+                allowlist='0123456789٠١٢٣٤٥٦٧٨٩-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهويةٱىء'
+            )
+
+            if not results:
+                return ""
+
+            segments = []
+            for detection in results:
+                bbox, text, conf = detection
+                text = text.strip()
+                if not text:
+                    continue
+                x_coords = [point[0] for point in bbox] if isinstance(bbox, (list, tuple)) else []
+                x = min(x_coords) if x_coords else 0
+                segments.append({
+                    "text": text,
+                    "conf": conf,
+                    "x": x,
+                    "has_arabic": bool(re.search(r'[\u0600-\u06FF\u0750-\u077F]', text)),
+                    "has_digits": bool(re.search(r'\d', text)),
+                })
+
+            if not segments:
+                return ""
+
+            final_text = self._assemble_plate_text(segments)
+            if final_text:
+                log.debug(f"Extracted: {final_text}")
+            return final_text
+        except Exception as e:
+            log.warning(f"OCR error: {e}")
             return ""
+
+    def _assemble_plate_text(self, segments: list[dict]) -> str:
+        """Combine OCR segments into a single plate string while preserving Arabic + digits."""
+        if not segments:
+            return ""
+
+        # Sort left-to-right by x coordinate (plate components usually follow a consistent order)
+        segments = sorted(segments, key=lambda s: s["x"])
+
+        high_conf = [s for s in segments if s["conf"] >= self.ocr_conf]
+        relaxed_threshold = max(self.ocr_conf - 0.20, 0.45)
+        relaxed = [s for s in segments if s["conf"] >= relaxed_threshold]
+
+        chosen = high_conf or relaxed
+        if not chosen:
+            chosen = sorted(segments, key=lambda s: s["conf"], reverse=True)[:2]
+
+        has_digits = any(s["has_digits"] for s in chosen)
+        has_arabic = any(s["has_arabic"] for s in chosen)
+
+        if has_digits and not has_arabic:
+            extra = [s for s in relaxed if s["has_arabic"] and s not in chosen]
+            if extra:
+                chosen.append(extra[0])
+        if has_arabic and not has_digits:
+            extra = [s for s in relaxed if s["has_digits"] and s not in chosen]
+            if extra:
+                chosen.append(extra[0])
+
+        chosen = sorted(chosen, key=lambda s: s["x"])
+        text_parts = []
+        seen = set()
+        for segment in chosen:
+            part = segment["text"]
+            if part not in seen:
+                text_parts.append(part)
+                seen.add(part)
+
+        return " ".join(text_parts).strip()
 
     # ─── Simulation pipeline ─────────────────────────────────────────────────
 

@@ -18,14 +18,16 @@ db = SQLAlchemy()
 class User(UserMixin, db.Model):
     __tablename__ = "users"
 
-    id            = db.Column(db.Integer, primary_key=True)
-    username      = db.Column(db.String(80),  unique=True, nullable=False, index=True)
-    email         = db.Column(db.String(120), unique=True, nullable=False, index=True)
-    password_hash = db.Column(db.String(256), nullable=False)
-    role          = db.Column(db.String(20),  nullable=False, default="user")
-    is_active     = db.Column(db.Boolean, default=True)
-    created_at    = db.Column(db.DateTime, default=datetime.utcnow)
-    last_login    = db.Column(db.DateTime)
+    id                 = db.Column(db.Integer, primary_key=True)
+    username           = db.Column(db.String(80),  unique=True, nullable=False, index=True)
+    email              = db.Column(db.String(120), unique=True, nullable=False, index=True)
+    password_hash      = db.Column(db.String(256), nullable=False)
+    role               = db.Column(db.String(20),  nullable=False, default="user")
+    is_active          = db.Column(db.Boolean, default=True)
+    created_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    last_login         = db.Column(db.DateTime)
+    profile_picture    = db.Column(db.Text)
+    preferred_language = db.Column(db.String(10), default="EN")
 
     vehicles     = db.relationship("Vehicle",      backref="owner", lazy="dynamic",
                                    cascade="all, delete-orphan",
@@ -44,15 +46,40 @@ class User(UserMixin, db.Model):
     def is_admin(self) -> bool:
         return self.role == "admin"
 
+    @property
+    def avatar_url(self) -> str | None:
+        return self.profile_picture
+
     def to_dict(self) -> dict:
         return {
-            "id"        : self.id,
-            "username"  : self.username,
-            "email"     : self.email,
-            "role"      : self.role,
-            "is_active" : self.is_active,
-            "created_at": self.created_at.isoformat(),
+            "id"                 : self.id,
+            "username"           : self.username,
+            "email"              : self.email,
+            "role"               : self.role,
+            "is_active"          : self.is_active,
+            "preferred_language" : self.preferred_language,
+            "created_at"         : self.created_at.isoformat(),
         }
+
+
+# ─── Authentication Tokens ─────────────────────────────────────────────────────
+
+class AuthToken(db.Model):
+    __tablename__ = "auth_tokens"
+
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    token_type = db.Column(db.String(30), nullable=False)  # verification | password_reset
+    code       = db.Column(db.String(64), index=True)
+    token      = db.Column(db.String(256), index=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    used       = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    user = db.relationship("User", backref="auth_tokens")
+
+    def is_valid(self) -> bool:
+        return not self.used and self.expires_at >= datetime.utcnow()
 
 
 # ─── Vehicle ──────────────────────────────────────────────────────────────────

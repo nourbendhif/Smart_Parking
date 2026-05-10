@@ -49,3 +49,11 @@ LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
 # ─── Web ───────────────────────────────────────────────────────────────────────
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", 5000))
+
+# ─── Email (Account Verification & Password Reset) ───────────────────────────────
+SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
+SENDER_PASSWORD = os.environ.get("SENDER_PASSWORD", "")
+APP_URL = os.environ.get("APP_URL", "http://localhost:5000")
+EMAIL_VERIFICATION_TIMEOUT = int(os.environ.get("EMAIL_VERIFICATION_TIMEOUT", 3600))

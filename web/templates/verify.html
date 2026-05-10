@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Verify Account – ParkSense AI{% endblock %}
+
+{% block auth_content %}
+<div class="auth-page">
+  <div class="auth-card fade-in">
+    <div class="auth-logo">
+      <div class="brand-icon"><i class="fa-solid fa-square-parking"></i></div>
+      <div>
+        <div class="auth-title">Verify Your Account</div>
+        <div class="auth-sub">Enter the code sent to your email</div>
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in messages %}
+      <div class="flash flash-{{ cat }}" style="margin-bottom:16px">
+        <i class="fa-solid fa-exclamation-circle"></i> {{ msg }}
+        <button onclick="this.parentElement.remove()">&times;</button>
+      </div>
+      {% endfor %}
+    {% endwith %}
+
+    <form method="POST">
+      <div class="form-group">
+        <label>Email</label>
+        <input type="email" name="email" placeholder="your@email.com" required value="{{ email }}"/>
+      </div>
+      <div class="form-group">
+        <label>Verification Code</label>
+        <input type="text" name="code" placeholder="Enter code" required minlength="6"/>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:8px">
+        <i class="fa-solid fa-check"></i> Verify Account
+      </button>
+    </form>
+
+    <form method="POST" action="{{ url_for('resend_verification') }}" style="margin-top:14px;">
+      <input type="hidden" name="email" value="{{ email }}"/>
+      <button type="submit" class="btn btn-secondary" style="width:100%;justify-content:center;">
+        <i class="fa-solid fa-envelope"></i> Resend Verification Code
+      </button>
+    </form>
+
+    <p style="text-align:center;margin-top:20px;font-size:13px;color:var(--text-muted)">
+      Already verified? <a href="{{ url_for('login') }}">Login</a>
+    </p>
+  </div>
+</div>
+{% endblock %}
