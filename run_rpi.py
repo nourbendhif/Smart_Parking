@@ -51,6 +51,14 @@ def main():
     print(f"  Simulation    : {cfg.SIMULATION_MODE}")
     print("=" * 60)
 
+    # Initialize GPIO early (before sensor/servo init)
+    from rpi.gpio_init import init_gpio, is_gpio_ready
+    print("  🔌 Initializing GPIO…")
+    if init_gpio():
+        print("  ✓ GPIO ready")
+    else:
+        print("  ⚠  GPIO unavailable, running in simulation mode")
+
     with app.app_context():
         init_db()
         sim_mode = SystemSettings.get("simulation_mode", "true") == "true"
@@ -84,6 +92,8 @@ def main():
         )
     except KeyboardInterrupt:
         print("\n  Shutting down…")
+        from rpi.gpio_init import cleanup_gpio
+        cleanup_gpio()
 
 
 if __name__ == "__main__":

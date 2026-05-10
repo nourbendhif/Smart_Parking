@@ -3,14 +3,28 @@
 {% block page_title %}Vehicle Registry{% endblock %}
 
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:12px;flex-wrap:wrap">
   <div>
     <h2 style="font-family:var(--font-mono);font-size:16px;color:var(--text-primary)">Registered Vehicles</h2>
     <p style="font-size:13px;color:var(--text-muted);margin-top:2px">Manage license plates and access rights</p>
   </div>
-  <button class="btn btn-primary" onclick="openModal('addVehicleModal')">
-    <i class="fa-solid fa-plus"></i> Register Vehicle
-  </button>
+  <div style="display:flex;gap:10px;flex-wrap:wrap">
+    <form method="POST" action="{{ url_for('admin_set_all_vehicles') }}" style="display:inline">
+      <input type="hidden" name="action" value="authorize"/>
+      <button type="submit" class="btn btn-success btn-sm">
+        <i class="fa-solid fa-check"></i> Authorize all
+      </button>
+    </form>
+    <form method="POST" action="{{ url_for('admin_set_all_vehicles') }}" style="display:inline">
+      <input type="hidden" name="action" value="block"/>
+      <button type="submit" class="btn btn-secondary btn-sm">
+        <i class="fa-solid fa-ban"></i> Block all
+      </button>
+    </form>
+    <button class="btn btn-primary" onclick="openModal('addVehicleModal')">
+      <i class="fa-solid fa-plus"></i> Register Vehicle
+    </button>
+  </div>
 </div>
 
 <!-- Search bar -->
@@ -73,6 +87,9 @@
               <i class="fa-solid fa-ban"></i> BLOCKED
               {% endif %}
             </span>
+            <div id="status-{{ v.id }}" class="status-indicator" style="margin-top:4px;font-size:11px;color:var(--text-muted)">
+              Checking...
+            </div>
           </td>
           <td style="color:var(--text-muted);font-size:12px">{{ v.created_at.strftime('%Y-%m-%d') }}</td>
           <td>
@@ -131,7 +148,7 @@
         <div class="form-group">
           <div class="toggle-wrap">
             <label class="toggle">
-              <input type="checkbox" name="is_authorized" checked/>
+              <input type="checkbox" name="is_authorized"/>
               <span class="toggle-slider"></span>
             </label>
             <span style="font-size:13px;color:var(--text-secondary)">Authorized access</span>
@@ -155,5 +172,32 @@ function filterVehicles(q) {
     row.style.display = row.dataset.search.includes(q) ? '' : 'none';
   });
 }
+
+async function updateVehicleStatuses() {
+  const rows = document.querySelectorAll('#vehicleTable tbody tr[data-search]');
+  for (const row of rows) {
+    const plate = row.cells[1].textContent.trim();
+    const vid = row.dataset.search.split(' ')[0]; // Assuming first part is plate
+    try {
+      const resp = await fetch(`/api/vehicle/${encodeURIComponent(plate)}/status`);
+      const data = await resp.json();
+      const el = document.getElementById(`status-${vid}`);
+      if (el) {
+        if (data.authorized) {
+          el.innerHTML = `<span style="color:var(--accent)">✓ Currently authorized (${data.reason})</span>`;
+        } else {
+          el.innerHTML = `<span style="color:var(--text-muted)">✗ Not authorized</span>`;
+        }
+      }
+    } catch (e) {
+      console.error(`Failed to check status for ${plate}:`, e);
+    }
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  updateVehicleStatuses();
+  setInterval(updateVehicleStatuses, 30000); // Update every 30 seconds
+});
 </script>
 {% endblock %}

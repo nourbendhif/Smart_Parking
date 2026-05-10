@@ -29,12 +29,12 @@
           <th>Process (ms)</th>
           <th>Mode</th>
           <th>Notes</th>
-          <th></th>
+          <th style="width:80px"></th>
         </tr>
       </thead>
       <tbody>
         {% for e in events.items %}
-        <tr>
+        <tr data-event-id="{{ e.id }}">
           <td class="mono" style="color:var(--text-muted)">{{ e.id }}</td>
           <td style="white-space:nowrap;color:var(--text-muted);font-size:12px">
             {{ e.timestamp.strftime('%Y-%m-%d') }}<br>
@@ -80,16 +80,19 @@
           <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-muted)">
             {{ e.notes or '—' }}
           </td>
-          <td>
+          <td style="display:flex;gap:4px;justify-content:flex-end">
             {% if e.annotated_image %}
-            <button class="btn btn-sm btn-secondary" onclick="showImage('{{ e.annotated_image }}', '{{ e.license_plate }}')">
+            <button class="btn btn-sm btn-secondary" onclick="showImage('{{ e.annotated_image }}', '{{ e.license_plate }}')" title="View image">
               <i class="fa-solid fa-image"></i>
             </button>
             {% endif %}
+            <button class="btn btn-sm btn-danger" onclick="deleteEvent({{ e.id }})" title="Delete event">
+              <i class="fa-solid fa-trash"></i>
+            </button>
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:32px">No events recorded</td></tr>
+        <tr><td colspan="11" style="text-align:center;color:var(--text-muted);padding:32px">No events recorded</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -163,6 +166,37 @@ function exportCSV() {
   a.href     = URL.createObjectURL(blob);
   a.download = `parking_events_${new Date().toISOString().slice(0,10)}.csv`;
   a.click();
+}
+
+async function deleteEvent(eventId) {
+  if (!confirm('Delete this event? This cannot be undone.')) return;
+  
+  try {
+    const res = await fetch(`/api/events/${eventId}`, { method: 'DELETE' });
+    const data = await res.json();
+    
+    if (data.success) {
+      // Remove the row from the table
+      const row = document.querySelector(`tr[data-event-id="${eventId}"]`);
+      if (row) {
+        row.style.transition = 'opacity 0.3s ease';
+        row.style.opacity = '0';
+        setTimeout(() => row.remove(), 300);
+      }
+      // Show success message
+      const msg = document.createElement('div');
+      msg.className = 'flash flash-success';
+      msg.textContent = 'Event deleted successfully';
+      document.body.prepend(msg);
+      setTimeout(() => msg.remove(), 5000);
+      // Reload page after a moment to sync pagination
+      setTimeout(() => location.reload(), 500);
+    } else {
+      alert(`Error: ${data.message || 'Failed to delete event'}`);
+    }
+  } catch (err) {
+    alert(`Error deleting event: ${err.message}`);
+  }
 }
 </script>
 {% endblock %}

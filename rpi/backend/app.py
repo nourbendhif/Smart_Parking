@@ -131,6 +131,18 @@ def _get_active_slots() -> list[str]:
     return [s.slot_code for s in slots]
 
 
+def _vehicle_has_active_reservation(vehicle: Vehicle) -> bool:
+    if vehicle is None:
+        return False
+    now = datetime.now()  # Use local time for consistency with reservation times
+    active_reservation = (Reservation.query
+                          .filter_by(vehicle_id=vehicle.id, status="active")
+                          .filter(Reservation.start_time <= now,
+                                  Reservation.end_time   >= now)
+                          .first())
+    return active_reservation is not None
+
+
 # ── Decorators ────────────────────────────────────────────────────────────────
 
 def admin_required(f):
@@ -225,9 +237,12 @@ def _process_vehicle_detection(image_b64: str | None, trigger: str = "api") -> d
     notes       = "No plate detected"
 
     if plate_text:
-        if vehicle_row and vehicle_row.is_authorized:
+        if vehicle_row and (_vehicle_has_active_reservation(vehicle_row) or vehicle_row.is_authorized):
             event_type  = "entry"
-            notes       = f"Authorized: {vehicle_row.owner_name or plate_text}"
+            if vehicle_row.is_authorized:
+                notes = f"Authorized: {vehicle_row.owner_name or plate_text}"
+            else:
+                notes = f"Authorized by reservation: {vehicle_row.owner_name or plate_text}"
             if fuzzy_score < 1.0:
                 notes += f" [fuzzy match {fuzzy_score:.0%}]"
             gate_opened = True
@@ -605,7 +620,7 @@ def dashboard():
 @app.route("/my-vehicles")
 @login_required
 def my_vehicles():
-    vehicles = current_user.vehicles.all()
+    vehicles = [v.to_dict() for v in current_user.vehicles.all()]
     return render_template("my_vehicles.html", vehicles=vehicles)
 
 
@@ -624,9 +639,10 @@ def add_my_vehicle():
         elif existing.user_id == current_user.id:
             flash("You already have this plate registered.", "warning")
         else:
-            # Claim unowned plate
-            existing.user_id    = current_user.id
-            existing.owner_name = current_user.username
+            # Claim unowned plate and keep it unauthorized until a reservation is active
+            existing.user_id      = current_user.id
+            existing.owner_name   = current_user.username
+            existing.is_authorized = False
             db.session.commit()
             flash(f"Vehicle {plate} linked to your account.", "success")
         return redirect(url_for("my_vehicles"))
@@ -637,7 +653,7 @@ def add_my_vehicle():
         vehicle_type =request.form.get("vehicle_type", "car"),
         color        =request.form.get("color", ""),
         user_id      =current_user.id,
-        is_authorized=True,
+        is_authorized=False,
     )
     db.session.add(v)
     db.session.commit()
@@ -649,12 +665,30 @@ def add_my_vehicle():
 @app.route("/my-vehicles/<int:vid>/delete", methods=["POST"])
 @login_required
 def delete_my_vehicle(vid):
-    v = Vehicle.query.get_or_404(vid)
-    if v.user_id != current_user.id and not current_user.is_admin:
-        abort(403)
-    db.session.delete(v)
-    db.session.commit()
-    flash("Vehicle removed.", "success")
+    try:
+        v = Vehicle.query.get_or_404(vid)
+        if v.user_id != current_user.id and not current_user.is_admin:
+            abort(403)
+        
+        plate = v.license_plate
+        
+        # Delete all associated reservations first (to avoid foreign key constraint)
+        Reservation.query.filter_by(vehicle_id=vid).delete()
+        
+        # Delete all associated events
+        ParkingEvent.query.filter_by(vehicle_id=vid).delete()
+        
+        # Now delete the vehicle
+        db.session.delete(v)
+        db.session.commit()
+        
+        _log_event("vehicles", "INFO", f"Vehicle {plate} deleted by {current_user.username}")
+        flash("Vehicle removed.", "success")
+    except Exception as e:
+        db.session.rollback()
+        log.error("Delete vehicle error: %s", e)
+        flash(f"Error removing vehicle: {str(e)}", "danger")
+    
     return redirect(url_for("my_vehicles"))
 
 
@@ -866,6 +900,21 @@ def admin_toggle_vehicle(vid):
     return redirect(url_for("admin_vehicles"))
 
 
+@app.route("/admin/vehicles/set-all", methods=["POST"])
+@admin_required
+def admin_set_all_vehicles():
+    action = request.form.get("action")
+    if action not in ("authorize", "block"):
+        abort(400)
+    authorized = action == "authorize"
+    vehicles = Vehicle.query.filter(Vehicle.user_id.isnot(None)).all()
+    for v in vehicles:
+        v.is_authorized = authorized
+    db.session.commit()
+    flash(f"All user vehicles have been {'authorized' if authorized else 'blocked'}.", "success")
+    return redirect(url_for("admin_vehicles"))
+
+
 @app.route("/admin/events")
 @admin_required
 def admin_events():
@@ -1035,24 +1084,37 @@ def api_gpio_capture():
 @app.route("/api/sensor/status")
 @login_required
 def api_sensor_status():
-    sensor = get_sensor()
-    dist   = sensor.get_distance()
-    return jsonify({
-        "distance_m"      : dist,
-        "vehicle_detected": sensor.is_vehicle_detected(),
-        "threshold_m"     : cfg.DISTANCE_THRESHOLD,
-        "simulated"       : sensor.simulate,
-        "timestamp"       : datetime.utcnow().isoformat(),
-    })
+    try:
+        sensor = get_sensor()
+        if sensor is None:
+            return jsonify({"error": "Sensor not initialized"}), 500
+        dist   = sensor.get_distance()
+        return jsonify({
+            "distance_m"      : dist,
+            "vehicle_detected": sensor.is_vehicle_detected(),
+            "threshold_m"     : cfg.DISTANCE_THRESHOLD,
+            "simulated"       : sensor.simulate,
+            "timestamp"       : datetime.utcnow().isoformat(),
+        })
+    except Exception as e:
+        log.error("Sensor status error: %s", e)
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/sensor/sim", methods=["POST"])
 @admin_required
 def api_sensor_sim():
-    data    = request.get_json() or {}
-    present = data.get("vehicle_present", False)
-    get_sensor().set_sim_vehicle(present)
-    return jsonify({"ok": True, "vehicle_present": present})
+    try:
+        data    = request.get_json() or {}
+        present = data.get("vehicle_present", False)
+        sensor = get_sensor()
+        if sensor is None:
+            return jsonify({"error": "Sensor not initialized"}), 500
+        sensor.set_sim_vehicle(present)
+        return jsonify({"ok": True, "vehicle_present": present})
+    except Exception as e:
+        log.error("Sensor sim error: %s", e)
+        return jsonify({"error": str(e)}), 500
 
 
 # ── Gate ──────────────────────────────────────────────────────────────────────
@@ -1060,24 +1122,46 @@ def api_sensor_sim():
 @app.route("/api/gate/open", methods=["POST"])
 @admin_required
 def api_gate_open():
-    get_configured_servo().open_gate()
-    _log_event("gate", "INFO", f"Manual gate open by {current_user.username}")
-    return jsonify({"ok": True, "state": "open"})
+    try:
+        servo = get_configured_servo()
+        if servo is None:
+            return jsonify({"error": "Servo not initialized"}), 500
+        servo.open_gate()
+        _log_event("gate", "INFO", f"Manual gate open by {current_user.username}")
+        return jsonify({"ok": True, "state": "open"})
+    except Exception as e:
+        log.error("Gate open error: %s", e)
+        _log_event("gate", "ERROR", f"Gate open failed: {str(e)}")
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/gate/close", methods=["POST"])
 @admin_required
 def api_gate_close():
-    get_servo().close_gate()
-    _log_event("gate", "INFO", f"Manual gate close by {current_user.username}")
-    return jsonify({"ok": True, "state": "closed"})
+    try:
+        servo = get_configured_servo()
+        if servo is None:
+            return jsonify({"error": "Servo not initialized"}), 500
+        servo.close_gate()
+        _log_event("gate", "INFO", f"Manual gate close by {current_user.username}")
+        return jsonify({"ok": True, "state": "closed"})
+    except Exception as e:
+        log.error("Gate close error: %s", e)
+        _log_event("gate", "ERROR", f"Gate close failed: {str(e)}")
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/gate/status")
 @login_required
 def api_gate_status():
-    servo = get_servo()
-    return jsonify({"is_open": servo.is_open, "simulated": servo.simulate})
+    try:
+        servo = get_configured_servo()
+        if servo is None:
+            return jsonify({"error": "Servo not initialized"}), 500
+        return jsonify({"is_open": servo.is_open, "simulated": servo.simulate})
+    except Exception as e:
+        log.error("Gate status error: %s", e)
+        return jsonify({"error": str(e)}), 500
 
 
 # ── System status ─────────────────────────────────────────────────────────────
@@ -1198,6 +1282,25 @@ def api_recent_events():
     return jsonify([e.to_dict() for e in events])
 
 
+@app.route("/api/events/<int:event_id>", methods=["DELETE"])
+@admin_required
+def api_delete_event(event_id):
+    """Delete a single parking event by ID."""
+    try:
+        event = ParkingEvent.query.get(event_id)
+        if not event:
+            return jsonify({"success": False, "message": "Event not found"}), 404
+        
+        db.session.delete(event)
+        db.session.commit()
+        _log_event("events", "INFO", f"Event {event_id} deleted by {current_user.username}")
+        return jsonify({"success": True, "message": "Event deleted successfully"})
+    except Exception as e:
+        db.session.rollback()
+        log.error("Delete event error: %s", e)
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
 @app.route("/api/logs/recent")
 @admin_required
 def api_recent_logs():
@@ -1208,7 +1311,28 @@ def api_recent_logs():
     return jsonify([l.to_dict() for l in logs])
 
 
-# ── Reservations API ──────────────────────────────────────────────────────────
+@app.route("/api/vehicle/<plate>/status")
+@login_required
+def api_vehicle_status(plate):
+    plate = plate.strip().upper()
+    vehicle = Vehicle.query.filter_by(license_plate=plate).first()
+    if not vehicle:
+        return jsonify({"authorized": False, "reason": "Vehicle not registered"})
+    
+    permanent_auth = vehicle.is_authorized
+    temp_auth = _vehicle_has_active_reservation(vehicle)
+    authorized = permanent_auth or temp_auth
+    
+    reason = "Permanent authorization" if permanent_auth else ("Active reservation" if temp_auth else "Not authorized")
+    
+    return jsonify({
+        "authorized": authorized,
+        "permanent": permanent_auth,
+        "temporary": temp_auth,
+        "reason": reason,
+        "owner": vehicle.owner_name,
+        "type": vehicle.vehicle_type
+    })
 
 @app.route("/api/reservations/events")
 @login_required
@@ -1217,7 +1341,7 @@ def api_reservation_events():
     if not current_user.is_admin:
         query = query.filter_by(user_id=current_user.id)
 
-    now          = datetime.utcnow()
+    now          = datetime.now()
     reservations = query.filter(Reservation.end_time >= now).all()
 
     events = []
@@ -1275,7 +1399,7 @@ def api_reservation_book():
 
     if end_dt <= start_dt:
         return jsonify({"success": False, "error": "End time must be after start time."}), 400
-    if end_dt <= datetime.utcnow():
+    if end_dt <= datetime.now():
         return jsonify({"success": False, "error": "Reservation must be in the future."}), 400
 
     # Check slot is valid

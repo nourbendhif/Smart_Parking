@@ -10,9 +10,17 @@ import time
 
 log = logging.getLogger(__name__)
 
+# Import centralized GPIO init
+try:
+    from rpi.gpio_init import init_gpio, GPIO_AVAILABLE, is_gpio_ready
+except ImportError:
+    GPIO_AVAILABLE = False
+    def init_gpio(): return False
+    def is_gpio_ready(): return False
+    log.warning("GPIO init module not available")
+
 try:
     import RPi.GPIO as GPIO
-    GPIO_AVAILABLE = True
 except (ImportError, RuntimeError):
     GPIO_AVAILABLE = False
     log.warning("RPi.GPIO not available – servo will simulate")
@@ -34,12 +42,25 @@ class ServoMotor:
         self._state      = "closed"  # "open" | "closed"
 
         if not self.simulate:
-            if not GPIO.getmode():
-                GPIO.setmode(GPIO.BCM)
-            GPIO.setup(pin, GPIO.OUT)
-            self._pwm = GPIO.PWM(pin, 50)   # 50 Hz
-            self._pwm.start(0)
-            log.info("Servo init (pin=%d open=%d° close=%d°)", pin, open_angle, close_angle)
+            # Initialize GPIO centrally (idempotent - safe to call multiple times)
+            if not init_gpio():
+                log.warning("GPIO init failed, falling back to simulation")
+                self.simulate = True
+                return
+            
+            if not is_gpio_ready():
+                log.warning("GPIO not ready, falling back to simulation")
+                self.simulate = True
+                return
+            
+            try:
+                GPIO.setup(pin, GPIO.OUT)
+                self._pwm = GPIO.PWM(pin, 50)   # 50 Hz
+                self._pwm.start(0)
+                log.info("✓ Servo init (pin=%d open=%d° close=%d°)", pin, open_angle, close_angle)
+            except Exception as e:
+                log.error("Servo init error: %s", e)
+                self.simulate = True
         else:
             log.info("Servo SIMULATION (open=%d° close=%d°)", open_angle, close_angle)
 

@@ -59,6 +59,9 @@
               <i class="fa-solid fa-ban"></i> BLOCKED
               {% endif %}
             </span>
+            <div id="status-{{ v.id }}" class="status-indicator" style="margin-top:4px;font-size:11px;color:var(--text-muted)">
+              Checking...
+            </div>
           </td>
           <td style="color:var(--text-muted);font-size:12px">{{ v.created_at.strftime('%Y-%m-%d') }}</td>
           <td>
@@ -152,4 +155,31 @@
     </form>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+async function updateVehicleStatuses() {
+  const vehicles = {{ vehicles|tojson }};
+  for (const v of vehicles) {
+    try {
+      const resp = await fetch(`/api/vehicle/${v.license_plate}/status`);
+      const data = await resp.json();
+      const el = document.getElementById(`status-${v.id}`);
+      if (data.authorized) {
+        el.innerHTML = `<span style="color:var(--accent)">✓ Currently authorized (${data.reason})</span>`;
+      } else {
+        el.innerHTML = `<span style="color:var(--text-muted)">✗ Not authorized</span>`;
+      }
+    } catch (e) {
+      console.error(`Failed to check status for ${v.license_plate}:`, e);
+    }
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  updateVehicleStatuses();
+  setInterval(updateVehicleStatuses, 30000); // Update every 30 seconds
+});
+</script>
 {% endblock %}

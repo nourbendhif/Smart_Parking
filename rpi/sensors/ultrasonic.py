@@ -11,10 +11,18 @@ from typing import Optional
 
 log = logging.getLogger(__name__)
 
+# Import centralized GPIO init
+try:
+    from rpi.gpio_init import init_gpio, GPIO_AVAILABLE, is_gpio_ready
+except ImportError:
+    GPIO_AVAILABLE = False
+    def init_gpio(): return False
+    def is_gpio_ready(): return False
+    log.warning("GPIO init module not available")
+
 # Try to import GPIO; graceful fallback
 try:
     import RPi.GPIO as GPIO
-    GPIO_AVAILABLE = True
 except (ImportError, RuntimeError):
     GPIO_AVAILABLE = False
     log.warning("RPi.GPIO not available – ultrasonic will simulate")
@@ -35,14 +43,29 @@ class UltrasonicSensor:
         self._sim_dist   = 5.0
 
         if not self.simulate:
-            GPIO.setmode(GPIO.BCM)
-            GPIO.setwarnings(False)
-            GPIO.setup(trigger_pin, GPIO.OUT)
-            GPIO.setup(echo_pin,    GPIO.IN)
-            GPIO.output(trigger_pin, False)
-            time.sleep(0.1)
-            log.info("Ultrasonic sensor init (trigger=%d echo=%d threshold=%.1f m)",
-                     trigger_pin, echo_pin, threshold)
+            # Initialize GPIO centrally (idempotent - safe to call multiple times)
+            if not init_gpio():
+                log.warning("GPIO init failed, falling back to simulation")
+                self.simulate = True
+                return
+            
+            if not is_gpio_ready():
+                log.warning("GPIO not ready, falling back to simulation")
+                self.simulate = True
+                return
+            
+            try:
+                GPIO.setup(trigger_pin, GPIO.OUT)
+                GPIO.setup(echo_pin,    GPIO.IN)
+                GPIO.output(trigger_pin, False)
+                time.sleep(0.1)
+                log.info("✓ Ultrasonic sensor init (trigger=%d echo=%d threshold=%.1f m)",
+                         trigger_pin, echo_pin, threshold)
+            except Exception as e:
+                log.error("Ultrasonic init error: %s", e)
+                self.simulate = True
+        else:
+            log.info("Ultrasonic SIMULATION (threshold=%.1f m)", threshold)
 
     # ─── Public API ─────────────────────────────────────────────────────────────
 

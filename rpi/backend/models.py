@@ -66,7 +66,7 @@ class Vehicle(db.Model):
     vehicle_type  = db.Column(db.String(50), default="car")
     color         = db.Column(db.String(30))
     notes         = db.Column(db.Text)
-    is_authorized = db.Column(db.Boolean, default=True)
+    is_authorized = db.Column(db.Boolean, default=False)
     user_id       = db.Column(db.Integer, db.ForeignKey("users.id"))
     created_at    = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -82,7 +82,7 @@ class Vehicle(db.Model):
             "color"        : self.color,
             "is_authorized": self.is_authorized,
             "user_id"      : self.user_id,
-            "created_at"   : self.created_at.isoformat(),
+            "created_at"   : self.created_at,
         }
 
 
