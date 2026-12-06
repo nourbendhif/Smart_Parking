@@ -1,7 +1,8 @@
-# ParkSense AI v2.0 — Smart Parking Management System
+# ParkSense AI — Smart Parking Management System
 
-A production-ready smart parking system with AI-powered license plate detection,
-real-time dashboard, full simulation mode, and PC ↔ Raspberry Pi synchronization.
+A smart parking prototype with AI-powered license plate detection, a real-time
+dashboard, simulation mode, and PC-to-Raspberry Pi synchronization. Review the
+security and deployment requirements before using it with real users or hardware.
 
 ---
 
@@ -41,8 +42,9 @@ cd smart_parking
 # 2. Install RPi dependencies (works on any PC too)
 pip install -r requirements_rpi.txt
 
-# 3. Copy environment file
-cp .env.example .env
+# 3. Create a local environment file
+cp .env.example .env          # macOS / Linux
+# PowerShell: Copy-Item .env.example .env
 # Edit .env if needed (defaults work out of the box)
 
 # 4. Run the web server
@@ -50,6 +52,12 @@ python run_rpi.py
 ```
 
 Open **http://localhost:5000** → Login: `admin / admin123`
+
+The credentials above are development defaults only. Change them before
+deployment, set a unique `SECRET_KEY`, and never commit `.env` or other secrets.
+The local database, captured images, and `pc/model/*.pt` model weights are
+intentionally excluded from Git. Provide model weights separately and confirm
+you have the right to redistribute them before publishing.
 
 The system starts in **simulation mode** by default — no Raspberry Pi,
 no camera, no model.pt required. Everything is simulated inside the browser.
